@@ -437,8 +437,9 @@ class thunderbird_labels extends rcube_plugin
 			# -- from here it's from check_recent.inc
 			$data = $RCMAIL->storage->folder_data($mbox_name);
 
-			if (empty($_SESSION['list_mod_seq']) || $_SESSION['list_mod_seq'] != $data['HIGHESTMODSEQ']) {
-			   $flags = $RCMAIL->storage->list_flags($mbox_name, explode(',', $uids), !empty($_SESSION['list_mod_seq'])? $_SESSION['list_mod_seq'] : null);
+			$modseq = !empty($_SESSION['list_mod_seq']) ? $_SESSION['list_mod_seq'] : null;
+			if (empty($modseq) || empty($data['HIGHESTMODSEQ']) || $modseq != $data['HIGHESTMODSEQ']) {
+			   $flags = $RCMAIL->storage->list_flags($mbox_name, explode(',', $uids), $modseq);
 			   foreach ($flags as $idx => $row) {
 				   $flags[$idx] = array_change_key_case(array_map('intval', $row));
 			   }
