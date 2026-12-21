@@ -24,3 +24,7 @@ $labels['tb_label_label'] = "Label";
 
 $messages = array();
 
+$labels['tb_label_new'] = 'New tag…';
+$labels['tb_label_name'] = 'Name';
+$labels['tb_label_color'] = 'Color';
+$labels['tb_label_all'] = 'All messages';

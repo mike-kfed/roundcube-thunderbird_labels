@@ -68,6 +68,7 @@ class thunderbird_labels extends rcube_plugin
 			$html = $this->template_file2html('toolbar');
 			if ($html)
 				$this->api->add_content($html, 'toolbar');
+			$this->register_action('plugin.thunderbird_labels.create_tag', array($this, 'create_tag'));
 			// JS function "set_flags" => PHP function "set_flags"
 			$this->register_action('plugin.thunderbird_labels.set_flags', array($this, 'set_flags'));
 
@@ -119,6 +120,23 @@ class thunderbird_labels extends rcube_plugin
 		}
 		$this->rc->output->set_env('tb_label_custom_labels', $labels);
 		$this->rc->output->set_env('tb_label_tag_colors', $colors);
+
+		// IMAP keyword of each tag, for the search by tag
+		$keywords = array();
+		for ($i = 1; $i <= 5; $i++) {
+			$keywords["LABEL$i"] = '$label' . $i;
+		}
+		foreach ((array) $this->rc->config->get('tb_label_tags', []) as $id => $tag) {
+			$keywords[$id] = $tag['flag'];
+		}
+		$this->rc->output->set_env('tb_label_keywords', $keywords);
+		$this->rc->output->set_env('tb_label_texts', array(
+			'title' => $this->gettext('tb_label_button_label'),
+			'new' => $this->gettext('tb_label_new'),
+			'name' => $this->gettext('tb_label_name'),
+			'color' => $this->gettext('tb_label_color'),
+			'all' => $this->gettext('tb_label_all'),
+		));
 	}
 
 	private function tag_id($flag)
@@ -180,6 +198,49 @@ class thunderbird_labels extends rcube_plugin
 			}
 		}
 		$this->register(array_unique($found), true);
+	}
+
+	// "Journée credo" => journ=c3=a9e=20credo
+	public function make_keyword($name)
+	{
+		return preg_replace_callback('/[^a-z0-9_.-]/', function ($m) {
+			return sprintf('=%02x', ord($m[0]));
+		}, mb_strtolower($name));
+	}
+
+	// create a tag and apply it to the selected messages
+	public function create_tag()
+	{
+		$name = (string) rcube_utils::get_input_value('_name', rcube_utils::INPUT_POST);
+		$name = mb_substr(trim(preg_replace('/[<>"\'&\\\\\x00-\x1f]+/', ' ', $name)), 0, 60);
+		$color = (string) rcube_utils::get_input_value('_color', rcube_utils::INPUT_POST);
+		$mbox = (string) rcube_utils::get_input_value('_mbox', rcube_utils::INPUT_POST);
+		$uids = array_filter(explode(',', (string) rcube_utils::get_input_value('_uids', rcube_utils::INPUT_POST)));
+		$keyword = $this->make_keyword($name);
+
+		$ok = $name !== '' && $this->filter_flags([$keyword])
+			&& !preg_match('/^LABEL[0-9]$/', $this->roundcube_flag($keyword));
+
+		if ($ok && $uids) {
+			$imap = $this->rc->storage;
+			$ok = $imap->check_connection() && $imap->conn->flag($mbox, $uids, $keyword);
+		}
+
+		if ($ok) {
+			$tags = (array) $this->rc->config->get('tb_label_tags', []);
+			$id = $this->tag_id($keyword);
+			if (!preg_match('/^#[0-9a-f]{6}$/i', $color)) {
+				$color = self::PALETTE[count($tags) % count(self::PALETTE)];
+			}
+			$tags[$id] = ['flag' => $keyword, 'name' => $name, 'color' => $color, 'exact' => true];
+			$this->rc->user->save_prefs(['tb_label_tags' => $tags]);
+			$this->api->output->command('plugin.tb_tag_created', array());
+		}
+		else {
+			$this->api->output->show_message('errorsaving', 'error');
+		}
+
+		$this->api->output->send();
 	}
 
 	// journ=c3=a9e=20credo => Journée credo
@@ -574,6 +635,7 @@ class thunderbird_labels extends rcube_plugin
 			$class = 'tb-label ' . strtolower($id);
 			$tpl_menu .= '<roundcube:button type="link-menuitem" command="plugin.thunderbird_labels.rcm_tb_label_menuclick" content="'.rcube::Q($tag['name']).'" prop="'.$id.'" classAct="'.$class.' inline active" class="'.$class.'" data-labelname="'.$id.'" />';
 		}
+		$tpl_menu .= '<roundcube:button type="link-menuitem" command="plugin.thunderbird_labels.new_tag" label="thunderbird_labels.tb_label_new" classAct="tb-label active" class="tb-label active" />';
 		$html = $this->template2html($tpl.$tpl_menu.$tpl_end);
 		if ($html)
 			$this->rc->output->add_footer($html);

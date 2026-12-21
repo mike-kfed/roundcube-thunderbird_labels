@@ -202,6 +202,90 @@ $(function () {
     };
   }
 });
+// new tag dialog, and list of tags below the folders
+$(function () {
+  if (!window.rcmail) {
+    return;
+  }
+  function new_tag() {
+    var t = rcmail.env.tb_label_texts,
+      name = $('<input type="text" class="form-control" maxlength="60">'),
+      color = $('<input type="color" value="#1f77b4">'),
+      box = $("<div>").append(
+        $("<label>").text(t.name),
+        name,
+        $("<label>").text(t.color),
+        " ",
+        color,
+      );
+    rcmail.simple_dialog(box, t["new"], function () {
+      if (!$.trim(name.val())) {
+        return false;
+      }
+      rcmail.http_post("plugin.thunderbird_labels.create_tag", {
+        _name: name.val(),
+        _color: color.val(),
+        _mbox: rcmail.env.mailbox,
+        _uids: rcm_tb_label_get_selection().join(","),
+      }, rcmail.set_busy(true, "loading"));
+      return true;
+    });
+  }
+
+  function show(filter) {
+    rcmail.env.search_scope = "base";
+    rcmail.filter_mailbox(filter);
+  }
+
+  rcmail.addEventListener("init", function () {
+    rcmail.register_command(
+      "plugin.thunderbird_labels.new_tag",
+      new_tag,
+      true,
+    );
+    rcmail.addEventListener("plugin.tb_tag_created", function () {
+      window.location.reload();
+    });
+
+    var t = rcmail.env.tb_label_texts;
+    if (rcmail.env.task !== "mail" || !t || !$("#mailboxlist").length) {
+      return;
+    }
+    var list = $('<ul id="tb-tag-list">').css({
+      listStyle: "none",
+      padding: "0.5em 1em",
+      borderTop: "1px solid #8884",
+    });
+    function item(text, color, onclick) {
+      var link = $('<a href="#">').css({ display: "block", padding: "0.3em 0" })
+        .append(
+          $("<span>").text("\u25cf ").css("color", color),
+          document.createTextNode(text),
+        )
+        .on("click", function (e) {
+          e.preventDefault();
+          onclick();
+        });
+      list.append($("<li>").append(link));
+    }
+    list.append($("<li>").css("fontWeight", "bold").text(t.title));
+    item(t.all, "transparent", function () {
+      show("ALL");
+    });
+    var colors = $.extend(
+      { LABEL1: "#ff0000", LABEL2: "#ff9900", LABEL3: "#009900", LABEL4: "#3333ff", LABEL5: "#993399" },
+      rcmail.env.tb_label_tag_colors,
+    );
+    $.each(rcmail.env.tb_label_keywords, function (id, keyword) {
+      item(rcmail.env.tb_label_custom_labels[id], colors[id], function () {
+        show("KEYWORD " + keyword);
+      });
+    });
+    item("+ " + t["new"], "transparent", new_tag);
+    $("#mailboxlist").after(list);
+  });
+});
+
 // prototype for string formatting
 String.prototype.format = function () {
   var args;
