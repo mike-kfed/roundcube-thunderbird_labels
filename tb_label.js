@@ -91,6 +91,11 @@ $(function () {
   // This hook is triggered after a new row was added to the message message_list
   // or the contacts list respectively.
   rcmail.addEventListener("insertrow", function (event) {
+    var count = Object.keys(rcmail.env.tb_label_tag_colors || {}).length;
+    if (count !== css.count) {
+      css.count = count;
+      css.inject();
+    }
     rcm_tb_label_insert(event.uid, event.row);
   });
   // This is the place where plugins can add their UI elements and register custom commands.
@@ -146,7 +151,11 @@ $(function () {
         $.each(flags, function (flagname, flagvalue) {
           var pos;
           flagname = flagname.toUpperCase();
-          if (flagvalue && jQuery.inArray(flagname, default_flags) === -1) {
+          if (
+            flagvalue &&
+            jQuery.inArray(flagname, default_flags) === -1 &&
+            rcmail.env.tb_label_custom_labels[flagname]
+          ) {
             rcm_tb_label_flag_msgs([uid], flagname);
             pos = jQuery.inArray(flagname, unset_labels);
             if (pos > -1) {
@@ -280,12 +289,23 @@ rcm_tb_label_css = (function () {
         colors.box,
       );
     }
+    var tags = rcmail.env.tb_label_tag_colors || {};
+    $.each(tags, function (id, c) {
+      var low = id.toLowerCase();
+      css +=
+        "\nspan.tb_label_{0}, #messagelist tr.tb_label_{0} td, #messagelist tr.tb_label_{0} td a { color: {1} !important; }".format(id, c) +
+        "\n#messagelist tr.selected.tb_label_{0} td, #messagelist tr.selected.tb_label_{0} td a { color: #fff !important; background-color: {1}; }".format(id, c) +
+        "\ntable.tb_label_{0} { background-color: {1}33; }".format(id, c) +
+        "\ndiv#labelbox span.box_tb_label_{0}, .tb_label_badges.{1} { background-color: {2} !important; color: #fff !important; }".format(id, low, c) +
+        "\n#tb-label-menu a.{0} { color: {1} !important; }".format(low, c);
+    });
     return css;
   };
 
   rcm_tb_label_css.prototype.inject = function () {
+    $("#tb_label_css").remove();
     return $("<style>")
-      .prop("type", "text/css")
+      .prop("id", "tb_label_css")
       .html(this.generate())
       .appendTo("head");
   };
@@ -594,7 +614,11 @@ rcm_tb_label_toggle = function (toggle_label) {
   }
   // special case flag 0 means remove all flags
   if (toggle_label === "LABEL0") {
-    toggle_labels = ["LABEL1", "LABEL2", "LABEL3", "LABEL4", "LABEL5"];
+    toggle_labels = Object.keys(rcmail.env.tb_label_custom_labels).filter(
+      function (k) {
+        return k !== "LABEL0";
+      },
+    );
     unset_all = true;
   } else {
     toggle_labels = [toggle_label];
@@ -617,7 +641,9 @@ rcm_tb_label_toggle = function (toggle_label) {
             the ones not having flag1 don't get it!
     */
     first_toggle_mode = "on";
-    if (rcmail.env.messages) {
+    if (unset_all) {
+      first_toggle_mode = "off";
+    } else if (rcmail.env.messages) {
       first_message = rcmail.env.messages[selection[0]];
       if (
         first_message.flags &&

@@ -17,6 +17,9 @@ class thunderbird_labels extends rcube_plugin
 	private $name;
 	private $add_tb_flags;
 	private $message_tb_labels;
+	private $discovered = false;
+	const PALETTE = ['#1f77b4', '#d62728', '#2ca02c', '#9467bd', '#e377c2', '#8c564b',
+		'#17becf', '#b8860b', '#ff6f00', '#3949ab', '#00796b', '#c2185b'];
 	const LABEL_STYLES = ['thunderbird', 'bullets', 'badges'];
 
 	function init()
@@ -102,7 +105,143 @@ class thunderbird_labels extends rcube_plugin
 			));
 		}
 		// pass label strings to JS
-		$this->rc->output->set_env('tb_label_custom_labels', $this->rc->config->get('tb_label_custom_labels'));
+		$this->publish();
+	}
+
+	// pass standard labels + discovered tags to JS
+	private function publish()
+	{
+		$labels = (array) $this->rc->config->get('tb_label_custom_labels');
+		$colors = array();
+		foreach ((array) $this->rc->config->get('tb_label_tags', []) as $id => $tag) {
+			$labels[$id] = $tag['name'];
+			$colors[$id] = $tag['color'];
+		}
+		$this->rc->output->set_env('tb_label_custom_labels', $labels);
+		$this->rc->output->set_env('tb_label_tag_colors', $colors);
+	}
+
+	private function tag_id($flag)
+	{
+		return 'TAG_' . strtoupper(substr(md5($this->roundcube_flag($flag)), 0, 8));
+	}
+
+	// remember new keywords; $exact = original spelling as sent by the IMAP server
+	private function register($flags, $exact)
+	{
+		$tags = (array) $this->rc->config->get('tb_label_tags', []);
+		$changed = false;
+
+		foreach ($this->filter_flags($flags) as $flag) {
+			if (preg_match('/^LABEL[0-5]$/', $this->roundcube_flag($flag))) {
+				continue;
+			}
+			$id = $this->tag_id($flag);
+			if (isset($tags[$id]) && ($tags[$id]['exact'] || !$exact)) {
+				continue;
+			}
+			$n = count($tags);
+			$color = isset($tags[$id]) ? $tags[$id]['color']
+				: (self::PALETTE[$n] ?? sprintf('#%02x%02x%02x', 60 + ($n * 67) % 150, 60 + ($n * 113) % 150, 60 + ($n * 29) % 150));
+			$tags[$id] = ['flag' => $flag, 'name' => $this->pretty_name($flag), 'color' => $color, 'exact' => $exact];
+			$changed = true;
+		}
+
+		if ($changed) {
+			$this->rc->user->save_prefs(['tb_label_tags' => $tags]);
+			$this->rc->config->set('tb_label_tags', $tags);
+			$this->publish();
+		}
+	}
+
+	// read existing keywords: all subscribed folders once per session, then the current one
+	private function discover()
+	{
+		if ($this->discovered) {
+			return;
+		}
+		$this->discovered = true;
+
+		$storage = $this->rc->get_storage();
+		if (!$storage->check_connection()) {
+			return;
+		}
+
+		$folders = array($storage->get_folder());
+		if (empty($_SESSION['tb_label_scanned'])) {
+			$folders = array_unique(array_merge($folders, (array) $storage->list_folders_subscribed()));
+			$_SESSION['tb_label_scanned'] = true;
+		}
+
+		$found = array();
+		foreach ($folders as $folder) {
+			if (strlen((string) $folder) && $storage->conn->select($folder)) {
+				$found = array_merge($found, (array) ($storage->conn->data['PERMANENTFLAGS'] ?? []));
+			}
+		}
+		$this->register(array_unique($found), true);
+	}
+
+	// journ=c3=a9e=20credo => Journée credo
+	public function pretty_name($flag)
+	{
+		$name = ltrim($flag, '$\\');
+		if (preg_match('/=[0-9a-f]{2}/i', $name)) {
+			$name = quoted_printable_decode($name);
+		}
+		$name = preg_replace_callback('/&([A-Za-z0-9+,]{0,12})-/', function ($m) {
+			return $this->decode_mutf7($m[1]) ?? $m[0];
+		}, $name);
+		$name = str_replace('_', ' ', rawurldecode($name));
+		if (!mb_check_encoding($name, 'UTF-8')) {
+			$name = mb_convert_encoding($name, 'UTF-8', 'ISO-8859-1');
+		}
+		// names end up in HTML: drop anything dangerous
+		$name = trim(preg_replace('/[<>"\'&\\\\\x00-\x1f]+/', ' ', $name));
+		// no lowercase letter in the keyword itself (Roundcube uppercases flags)
+		if (!preg_match('/[a-z]/', preg_replace('/=[0-9A-F]{2}/i', '', $flag))) {
+			$name = mb_strtolower($name);
+		}
+		return mb_strtoupper(mb_substr($name, 0, 1)) . mb_substr($name, 1);
+	}
+
+	// IMAP modified UTF-7. Thunderbird lowercases keywords, which breaks base64:
+	// try the case combinations until we get plausible Latin characters.
+	private function decode_mutf7($b64)
+	{
+		if ($b64 === '') {
+			return '&';
+		}
+		$letters = array();
+		for ($i = 0; $i < strlen($b64); $i++) {
+			if (ctype_alpha($b64[$i])) {
+				$letters[] = $i;
+			}
+		}
+		$plausible = '/^[\x{e0}-\x{ff}\x{153}\x{2019}\x{ab}\x{bb}\x{b0}\x{2013}]+$/u';
+		$latin = '/^[\x{a0}-\x{17f}\x{2010}-\x{2026}]+$/u';
+		$fallback = null;
+		// combination 0 keeps the string as received
+		for ($mask = 0; $mask < (1 << count($letters)); $mask++) {
+			$try = $b64;
+			foreach ($letters as $bit => $pos) {
+				if ($mask & (1 << $bit)) {
+					$try[$pos] = $try[$pos] ^ ' ';
+				}
+			}
+			$bin = base64_decode(str_replace(',', '/', $try));
+			if ($bin === '' || strlen($bin) % 2) {
+				continue;
+			}
+			$text = mb_convert_encoding($bin, 'UTF-8', 'UTF-16BE');
+			if (preg_match($plausible, $text)) {
+				return $text;
+			}
+			if ($fallback === null && preg_match($latin, $text)) {
+				$fallback = $text;
+			}
+		}
+		return $fallback;
 	}
 
 	// create a section for the tb-labels Settings
@@ -281,6 +420,7 @@ class thunderbird_labels extends rcube_plugin
 
 		if (is_array($args['object']->headers->flags))
 		{
+			$this->discover();
 			$this->message_tb_labels = $this->custom_flags(array_keys($args['object']->headers->flags));
 		}
 		# -- no return value for this hook
@@ -308,6 +448,8 @@ class thunderbird_labels extends rcube_plugin
 		if (!isset($args['messages']) or !is_array($args['messages'])) {
 				return $args;
 		}
+
+		$this->discover();
 
 		// loop over all messages and add $LabelX info to the extra_flags
 		foreach($args['messages'] as $message)
@@ -355,8 +497,15 @@ class thunderbird_labels extends rcube_plugin
 		}
 		else
 		{
-			$imap->set_flag($flag_uids, "$toggle_label", $mbox);
-			$imap->set_flag($unflag_uids, "UN$toggle_label", $mbox);
+			$tags = (array) $this->rc->config->get('tb_label_tags', []);
+			if (isset($tags[$toggle_label]) && $imap->check_connection())
+			{
+				$keyword = $tags[$toggle_label]['flag'];
+				if ($add = array_filter($flag_uids))
+					$imap->conn->flag($mbox, $add, $keyword);
+				if ($remove = array_filter($unflag_uids))
+					$imap->conn->unflag($mbox, $remove, $keyword);
+			}
 		}
 
 		$this->api->output->send();
@@ -404,6 +553,9 @@ class thunderbird_labels extends rcube_plugin
 		if ($html)
 			$this->rc->output->add_footer($html);
 
+		$this->discover();
+		$this->publish();
+
 		# create a RC template for the popup-menu of tb-labels, make html from it and inject
 		$tpl = '
 	<div id="tb-label-menu" class="popupmenu">
@@ -417,6 +569,10 @@ class thunderbird_labels extends rcube_plugin
 		{
 			$tpl_menu .= '<roundcube:button type="link-menuitem" command="plugin.thunderbird_labels.rcm_tb_label_menuclick" content="'.rcube::Q("$i $human_readable").'" prop="LABEL'.$i.'" classAct="tb-label label'.$i.' inline active" class="tb-label label'.$i.'" data-labelname="LABEL'.$i.'" />';
 			$i++;
+		}
+		foreach ((array) $this->rc->config->get('tb_label_tags', []) as $id => $tag) {
+			$class = 'tb-label ' . strtolower($id);
+			$tpl_menu .= '<roundcube:button type="link-menuitem" command="plugin.thunderbird_labels.rcm_tb_label_menuclick" content="'.rcube::Q($tag['name']).'" prop="'.$id.'" classAct="'.$class.' inline active" class="'.$class.'" data-labelname="'.$id.'" />';
 		}
 		$html = $this->template2html($tpl.$tpl_menu.$tpl_end);
 		if ($html)
@@ -440,7 +596,12 @@ class thunderbird_labels extends rcube_plugin
 			if (empty($_SESSION['list_mod_seq']) || $_SESSION['list_mod_seq'] != $data['HIGHESTMODSEQ']) {
 			   $flags = $RCMAIL->storage->list_flags($mbox_name, explode(',', $uids), !empty($_SESSION['list_mod_seq'])? $_SESSION['list_mod_seq'] : null);
 			   foreach ($flags as $idx => $row) {
-				   $flags[$idx] = array_change_key_case(array_map('intval', $row));
+				   $mapped = array();
+				   foreach ($row as $name => $value) {
+					   $custom = $this->custom_flags(array($name));
+					   $mapped[$custom ? $custom[0] : $name] = $value;
+				   }
+				   $flags[$idx] = array_change_key_case(array_map('intval', $mapped));
 			   }
 			   // remember last HIGHESTMODSEQ value (if supported)
 			   if (!empty($data['HIGHESTMODSEQ'])) {
@@ -479,7 +640,7 @@ class thunderbird_labels extends rcube_plugin
 	/**
 	* creates a list of custom flags besides the RFC default ones
 	*/
-	function custom_flags($permanent_flags)
+	private function filter_flags($permanent_flags)
 	{
 		$default_flags = [
 			'\Seen', '\Answered', // RFC3501
@@ -496,21 +657,25 @@ class thunderbird_labels extends rcube_plugin
 			'NONJUNK',  // not a useful flag for the user? roundcubed
 			'\\*',  // means labels allowed
 			'*',  // means labels allowed roundcubed
+			'$Forwarded', 'Forwarded', 'NotJunk', '$Phishing', '$HasAttachment',
+			'$HasNoAttachment', '$SubmitPending', '$Submitted',
 		];
 		$default_flags = array_unique(array_merge($default_flags, $this->rc->config->get('tb_label_hidden_flags', [])));
 
-		/* TODO: flagnames contain $ sign, or umlauts (imap-utf-7 encoded meanging & will be in the name)
-		* smart way to recode those characters and create valid variable names?
-		* Valid CSS classname is easy, just escape everything outside of [a-zA-Z0-9_] using backslash
-		*/
-		$custom_flags = array();
-		foreach ($permanent_flags as $pf)
-		{
-			$pf = $this->roundcube_flag($pf);
-			if (!in_array($pf, $default_flags))
-				$custom_flags[] = $pf;
-		}
-		return $custom_flags;
+		$hidden = array_map([$this, 'roundcube_flag'], $default_flags);
+		return array_values(array_filter((array) $permanent_flags, function ($flag) use ($hidden) {
+			return !in_array($this->roundcube_flag($flag), $hidden);
+		}));
+	}
+
+	// returns the ids used by the UI
+	function custom_flags($flags)
+	{
+		$this->register($flags, false);
+		return array_map(function ($flag) {
+			$name = $this->roundcube_flag($flag);
+			return preg_match('/^LABEL[0-5]$/', $name) ? $name : $this->tag_id($flag);
+		}, $this->filter_flags($flags));
 	}
 
 	/**
