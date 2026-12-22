@@ -1,0 +1,5 @@
+[[language]]
+name = "php"
+auto-format = true
+language-servers = ["phpactor"]
+formatter = { command = "mago", args = ["--config", "mago.toml", "format", "--stdin-input"] }
