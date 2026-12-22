@@ -20,6 +20,7 @@ class thunderbird_labels extends rcube_plugin
 	private $discovered = false;
 	const PALETTE = ['#1f77b4', '#d62728', '#2ca02c', '#9467bd', '#e377c2', '#8c564b',
 		'#17becf', '#b8860b', '#ff6f00', '#3949ab', '#00796b', '#c2185b'];
+	const MAX_TAGS = 200;
 	const LABEL_STYLES = ['thunderbird', 'bullets', 'badges'];
 
 	function init()
@@ -159,6 +160,9 @@ class thunderbird_labels extends rcube_plugin
 				continue;
 			}
 			$n = count($tags);
+			if ($n >= self::MAX_TAGS && !isset($tags[$id])) {
+				break;
+			}
 			$color = isset($tags[$id]) ? $tags[$id]['color']
 				: (self::PALETTE[$n] ?? sprintf('#%02x%02x%02x', 60 + ($n * 67) % 150, 60 + ($n * 113) % 150, 60 + ($n * 29) % 150));
 			$tags[$id] = ['flag' => $flag, 'name' => $this->pretty_name($flag), 'color' => $color, 'exact' => $exact];
@@ -200,6 +204,12 @@ class thunderbird_labels extends rcube_plugin
 		$this->register(array_unique($found), true);
 	}
 
+	// keep only numeric UIDs
+	private function parse_uids($value)
+	{
+		return array_values(array_filter(explode(',', (string) $value), 'ctype_digit'));
+	}
+
 	// "Journée credo" => journ=c3=a9e=20credo
 	public function make_keyword($name)
 	{
@@ -215,10 +225,10 @@ class thunderbird_labels extends rcube_plugin
 		$name = mb_substr(trim(preg_replace('/[<>"\'&\\\\\x00-\x1f]+/', ' ', $name)), 0, 60);
 		$color = (string) rcube_utils::get_input_value('_color', rcube_utils::INPUT_POST);
 		$mbox = (string) rcube_utils::get_input_value('_mbox', rcube_utils::INPUT_POST);
-		$uids = array_filter(explode(',', (string) rcube_utils::get_input_value('_uids', rcube_utils::INPUT_POST)));
+		$uids = $this->parse_uids(rcube_utils::get_input_value('_uids', rcube_utils::INPUT_POST));
 		$keyword = $this->make_keyword($name);
 
-		$ok = $name !== '' && $this->filter_flags([$keyword])
+		$ok = $name !== '' && strlen($keyword) <= 50 && $this->filter_flags([$keyword])
 			&& !preg_match('/^LABEL[0-9]$/', $this->roundcube_flag($keyword));
 
 		if ($ok && $uids) {
@@ -496,7 +506,7 @@ class thunderbird_labels extends rcube_plugin
 		#rcube::write_log($this->name, print_r($p, true));
 		# -- always write array, even when empty
 		$p['content'] .= '<script type="text/javascript">
-		var tb_labels_for_message = '.json_encode($this->message_tb_labels).';
+		var tb_labels_for_message = '.json_encode($this->message_tb_labels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT).';
 		</script>';
 		return $p;
 	}
@@ -527,6 +537,15 @@ class thunderbird_labels extends rcube_plugin
 	function set_flags()
 	{
 		#rcube::write_log($this->name, print_r($_GET, true));
+
+		// state-changing request: require the Roundcube request token (the default
+		// check is skipped for GET requests)
+		if (!$this->rc->check_request(rcube_utils::INPUT_GET))
+		{
+			$this->api->output->show_message('servererror', 'error');
+			$this->api->output->send();
+			return false;
+		}
 
 		$imap = $this->rc->storage;
 		$cbox = rcube_utils::get_input_value('_cur', rcube_utils::INPUT_GET);
@@ -562,9 +581,9 @@ class thunderbird_labels extends rcube_plugin
 			if (isset($tags[$toggle_label]) && $imap->check_connection())
 			{
 				$keyword = $tags[$toggle_label]['flag'];
-				if ($add = array_filter($flag_uids))
+				if ($add = $this->parse_uids(implode(',', $flag_uids)))
 					$imap->conn->flag($mbox, $add, $keyword);
-				if ($remove = array_filter($unflag_uids))
+				if ($remove = $this->parse_uids(implode(',', $unflag_uids)))
 					$imap->conn->unflag($mbox, $remove, $keyword);
 			}
 		}
