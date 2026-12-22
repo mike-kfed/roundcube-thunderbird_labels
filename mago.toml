@@ -1,0 +1,11 @@
+# mago.toml
+php-version = "8.2"
+
+[source]
+paths = ["."]
+excludes = []
+
+[formatter]
+print-width = 100
+tab-width = 4
+use-tabs = false
