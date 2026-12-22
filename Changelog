@@ -1,3 +1,7 @@
+v1.6.4
+---
+- apply idea avoid HIGHESTMODSEQ warning (PR 97 by trailwww-cell)
+
 v1.6.3
 ---
 - apply `deno fmt` to CSS and javascript
