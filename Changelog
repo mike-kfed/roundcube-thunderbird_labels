@@ -1,6 +1,7 @@
 v1.6.4
 ---
 - apply idea avoid HIGHESTMODSEQ warning (PR 97 by trailwww-cell)
+- apply hardening (PR 98 by LAfricain)
 
 v1.6.3
 ---

@@ -295,7 +295,7 @@ class thunderbird_labels extends rcube_plugin
 		#rcube::write_log($this->name, print_r($p, true));
 		# -- always write array, even when empty
 		$p['content'] .= '<script type="text/javascript">
-		var tb_labels_for_message = '.json_encode($this->message_tb_labels).';
+		var tb_labels_for_message = '.json_encode($this->message_tb_labels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT).';
 		</script>';
 		return $p;
 	}
@@ -324,6 +324,15 @@ class thunderbird_labels extends rcube_plugin
 	function set_flags()
 	{
 		#rcube::write_log($this->name, print_r($_GET, true));
+
+		// state-changing request: require the Roundcube request token (the default
+		// check is skipped for GET requests)
+		if (!$this->rc->check_request(rcube_utils::INPUT_GET))
+		{
+			$this->api->output->show_message('servererror', 'error');
+			$this->api->output->send();
+			return false;
+		}
 
 		$imap = $this->rc->storage;
 		$cbox = rcube_utils::get_input_value('_cur', rcube_utils::INPUT_GET);

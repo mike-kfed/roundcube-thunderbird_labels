@@ -425,11 +425,7 @@ escape_jquery_selector = function (str) {
 i18n_label = function (label_name) {
   var custom_str;
   custom_str = rcmail.env.tb_label_custom_labels[label_name];
-  if (custom_str) {
-    return custom_str;
-  } else {
-    return label_name;
-  }
+  return rcmail.quote_html(custom_str || label_name);
 };
 
 rcm_tb_label_flag_toggle = function (flag_uids, toggle_label_no, onoff) {
