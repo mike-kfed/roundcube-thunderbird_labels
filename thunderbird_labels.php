@@ -492,6 +492,8 @@ class thunderbird_labels extends rcube_plugin
 		if (is_array($args['object']->headers->flags))
 		{
 			$this->discover();
+			// exact keyword names (Roundcube with rcube_message_header::$keywords)
+			$this->register($args['object']->headers->keywords ?? [], true);
 			$this->message_tb_labels = $this->custom_flags(array_keys($args['object']->headers->flags));
 		}
 		# -- no return value for this hook
@@ -525,6 +527,8 @@ class thunderbird_labels extends rcube_plugin
 		// loop over all messages and add $LabelX info to the extra_flags
 		foreach($args['messages'] as $message)
 		{
+			// exact keyword names, before the uppercased ones are registered
+			$this->register($message->keywords ?? [], true);
 			#rcube::write_log($this->name, print_r($message->flags, true));
 			$message->list_flags['extra_flags']['tb_labels'] = array(); # always set extra_flags, needed for javascript later!
 			if (is_array($message->flags))
